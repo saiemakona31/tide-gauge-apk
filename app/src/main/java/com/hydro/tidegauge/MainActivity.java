@@ -1,8 +1,11 @@
 package com.hydro.tidegauge;
 
 import android.Manifest;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -33,14 +36,10 @@ public class MainActivity extends AppCompatActivity {
                 String safeName = (fileName == null || fileName.trim().isEmpty())
                         ? "tide_export.txt"
                         : fileName.replaceAll("[^a-zA-Z0-9._-]", "_");
-
-                String relPath = Environment.DIRECTORY_DOWNLOADS;
-                if (customPath != null && !customPath.trim().isEmpty()) {
-                    String cleaned = customPath.trim()
-                            .replace("/storage/emulated/0/", "")
-                            .replaceAll("^/+|/+$", "");
-                    if (!cleaned.isEmpty()) relPath = cleaned;
-                }
+                String relPath = (customPath == null || customPath.trim().isEmpty())
+                        ? Environment.DIRECTORY_DOWNLOADS
+                        : customPath.trim().replaceFirst("^/+", "").replaceFirst("^storage/emulated/0/+", "");
+                if (!relPath.endsWith("/")) relPath += "/";
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ContentResolver resolver = getContentResolver();
@@ -63,42 +62,83 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
 
-                final String finalPath = relPath + "/" + safeName;
-                runOnUiThread(() -> Toast.makeText(
-                        
+                final String savedTo = relPath + safeName;
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Saved to " + savedTo, Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                final String msg = e.getMessage();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Export failed: " + msg, Toast.LENGTH_LONG).show());
+            }
+        }
 
-cd ~/projects/tide-gauge-apk
+        @JavascriptInterface
+        public void startObservationService(String station) {
+            Intent svc = new Intent(MainActivity.this, ObservationService.class);
+            svc.putExtra("station", station);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        }
 
-cat << 'EOF' > app/src/main/AndroidManifest.xml
-<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.VIBRATE" />
+        @JavascriptInterface
+        public void stopObservationService() {
+            stopService(new Intent(MainActivity.this, ObservationService.class));
+            cancelAlert();
+        }
 
-    <application
-        android:label="Tide Gauge Reader"
-        android:usesCleartextTraffic="true"
-        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+        @JavascriptInterface
+        public void scheduleNextAlert(long triggerAtMillis, String station, String timeStr, boolean beep) {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent intent = new Intent(MainActivity.this, AlertReceiver.class);
+            intent.putExtra("station", station);
+            intent.putExtra("timeStr", timeStr);
+            intent.putExtra("beep", beep);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    MainActivity.this, 101, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            long now = System.currentTimeMillis();
+            if (triggerAtMillis > now) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi);
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi);
+                }
+            }
+        }
 
-        <service
-            android:name=".ObservationService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
+        @JavascriptInterface
+        public void cancelAlert() {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent intent = new Intent(MainActivity.this, AlertReceiver.class);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    MainActivity.this, 101, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            am.cancel(pi);
+        }
+    }
 
-        <receiver
-            android:name=".AlertReceiver"
-            android:exported="false" />
-    </application>
-</manifest>
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+            }
+        }
+        WebView webView = new WebView(this);
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(true);
+        webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+        webView.loadUrl("file:///android_asset/index.html");
+        setContentView(webView);
+    }
+}
