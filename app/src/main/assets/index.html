@@ -15,10 +15,16 @@
     .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
     label { display: block; font-size: 12px; font-weight: 600; margin-top: 8px; color: #374151; }
     input, select { width: 100%; box-sizing: border-box; padding: 9px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px; }
-    .row { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
+    .row { display: flex; gap: 12px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
     .next-time { font-size: 20px; font-weight: 800; color: #dc2626; }
-    .btn { background: #0f4c81; color: #fff; border: 0; padding: 10px 14px; border-radius: 6px; font-weight: 700; margin-top: 12px; width: 100%; cursor: pointer; }
+    .btn { background: #0f4c81; color: #fff; border: 0; padding: 10px 14px; border-radius: 6px; font-weight: 700; margin-top: 10px; width: 100%; cursor: pointer; }
+    .btn:disabled { background: #94a3b8; cursor: not-allowed; }
     .btn-sec { background: #475569; }
+    .btn-danger { background: #b91c1c; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; margin-left: 6px; }
+    .badge-on { background: #fee2e2; color: #991b1b; }
+    .badge-done { background: #dcfce7; color: #166534; }
+    .warn { background: #fef3c7; color: #92400e; padding: 10px; border-radius: 6px; font-size: 13px; margin-top: 8px; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
     th, td { border: 1px solid #cbd5e1; padding: 6px; text-align: left; }
     th { background: #e2e8f0; }
@@ -36,17 +42,7 @@
   <div id="tab0" class="panel active"><div id="obsList"></div></div>
 
   <div id="tab1" class="panel">
-    <div class="card">
-      <h3>Start a New Observation</h3>
-      <label>Tidal Station Name *</label><input id="stName" placeholder="e.g. Rupsha Ghat" />
-      <label>Lat & Long (Optional)</label><input id="stLatLon" placeholder="22.81, 89.58" />
-      <label>Administrative Area (Optional)</label><input id="stAdmin" placeholder="Khulna" />
-      <label>Survey Area Info *</label><input id="stSurvey" placeholder="Rupsha River" />
-      <label>Start Date *</label><input id="stStart" type="date" />
-      <label>Time Interval (min)</label>
-      <select id="stInterval"><option value="5">5</option><option value="10">10</option><option value="15" selected>15</option></select>
-      <button class="btn" onclick="createStation()">Create & Start Observation</button>
-    </div>
+    <div class="card" id="newStationCard"></div>
   </div>
 
   <div id="tab2" class="panel">
@@ -58,9 +54,14 @@
   <div id="tab3" class="panel">
     <div class="card">
       <h3>Export Saved Data Files</h3>
-      <label>Storage Path Note</label><input id="exportPath" value="/storage/emulated/0/Download" />
+      <label>Target Folder (Android Downloads)</label>
+      <input id="exportPath" value="/storage/emulated/0/Download" readonly />
       <label>Format</label>
-      <select id="exportFmt"><option value="EXCEL">EXCEL (.csv)</option><option value="TEXT">TEXT (.txt)</option><option value="PDF">PDF (.html print/save)</option></select>
+      <select id="exportFmt">
+        <option value="EXCEL">EXCEL (.csv)</option>
+        <option value="TEXT">TEXT (.txt)</option>
+        <option value="PDF">PDF/PRINT (.html)</option>
+      </select>
       <div id="exportList" style="margin-top:10px;"></div>
       <button class="btn" onclick="exportSelected()">Download Selected</button>
     </div>
@@ -74,8 +75,11 @@
     } catch (e) {
       stations = [];
     }
-    let activeId = stations.length ? stations[stations.length - 1].id : null;
+    stations.forEach(s => { if (!s.status) s.status = "ongoing"; });
 
+    function getActiveStation() {
+      return stations.find(s => s.status === "ongoing") || null;
+    }
     function save() {
       try { localStorage.setItem(KEY, JSON.stringify(stations)); } catch (e) {}
     }
@@ -90,6 +94,11 @@
     }
 
     function createStation() {
+      if (getActiveStation()) {
+        alert("End the currently running observation in Tab 3 before starting a new one.");
+        showTab(2);
+        return;
+      }
       const name = document.getElementById("stName").value.trim();
       const survey = document.getElementById("stSurvey").value.trim();
       const start = document.getElementById("stStart").value || new Date().toISOString().slice(0, 10);
@@ -104,17 +113,25 @@
         startDate: start,
         interval: Number(document.getElementById("stInterval").value),
         nextPreset: new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes()).toISOString(),
+        status: "ongoing",
         rows: []
       };
       stations.push(st);
-      activeId = st.id;
       save();
       showTab(2);
     }
 
+    function isNextTimeOver(st) {
+      return Date.now() >= new Date(st.nextPreset).getTime();
+    }
+
     function submitReading() {
-      const st = stations.find(s => s.id === activeId);
+      const st = getActiveStation();
       if (!st) return;
+      if (!isNextTimeOver(st)) {
+        alert("Cannot submit yet. Wait until Next reading time (" + fmtHM(new Date(st.nextPreset)) + ") is over.");
+        return;
+      }
       const reading = document.getElementById("gReading").value.trim();
       const reader = document.getElementById("gReader").value.trim();
       const hw = document.getElementById("tideHW").checked;
@@ -140,7 +157,7 @@
     }
 
     function simulateMiss() {
-      const st = stations.find(s => s.id === activeId);
+      const st = getActiveStation();
       if (!st) return;
       const preset = new Date(st.nextPreset);
       const now = new Date();
@@ -157,54 +174,91 @@
       renderAll();
     }
 
+    function endObservation() {
+      const st = getActiveStation();
+      if (!st) return;
+      if (!confirm("End observation for " + st.name + "? It will become read-only.")) return;
+      st.status = "completed";
+      st.endedAt = new Date().toISOString();
+      save();
+      renderAll();
+      showTab(0);
+    }
+
     function renderAll() {
       const obs = document.getElementById("obsList");
       obs.innerHTML = stations.length ? stations.map(s => {
         const endDate = s.rows.length ? s.rows[s.rows.length - 1].date : s.startDate;
+        const badge = s.status === "ongoing"
+          ? "<span class='badge badge-on'>ON GOING</span>"
+          : "<span class='badge badge-done'>COMPLETED</span>";
         const rowsHtml = s.rows.map(r =>
           "<tr><td>" + r.date + "</td><td>" + r.time + "</td><td>" + r.reading + "</td><td>" + r.submitTime + "</td><td>" + r.tide + "</td><td>" + r.reader + "</td></tr>"
         ).join("");
-        return "<div class='card'><strong>" + s.name + " (" + s.startDate + " - " + endDate + ")</strong>" +
+        return "<div class='card'><strong>" + s.name + " (" + s.startDate + " - " + endDate + ")</strong>" + badge +
           "<table><tr><th>Date</th><th>Time</th><th>Reading</th><th>Submit</th><th>Tide</th><th>Reader</th></tr>" + rowsHtml + "</table></div>";
       }).join("") : "<div class='card'>No observations yet. Tap <b>2. New Station</b> to start.</div>";
 
-      const st = stations.find(s => s.id === activeId);
+      const running = getActiveStation();
+      const ns = document.getElementById("newStationCard");
+      if (running) {
+        ns.innerHTML =
+          "<h3>Start a New Observation</h3>" +
+          "<div class='warn'>Observation <b>" + running.name + "</b> is currently running. You must <b>End Observation</b> in Tab 3 before starting a new one.</div>" +
+          "<button class='btn btn-sec' onclick='showTab(2)'>Go to On Going Observation</button>";
+      } else {
+        ns.innerHTML =
+          "<h3>Start a New Observation</h3>" +
+          "<label>Tidal Station Name *</label><input id='stName' placeholder='e.g. Rupsha Ghat' />" +
+          "<label>Lat & Long (Optional)</label><input id='stLatLon' placeholder='22.81, 89.58' />" +
+          "<label>Administrative Area (Optional)</label><input id='stAdmin' placeholder='Khulna' />" +
+          "<label>Survey Area Info *</label><input id='stSurvey' placeholder='Rupsha River' />" +
+          "<label>Start Date *</label><input id='stStart' type='date' />" +
+          "<label>Time Interval (min)</label>" +
+          "<select id='stInterval'><option value='5'>5</option><option value='10'>10</option><option value='15' selected>15</option></select>" +
+          "<button class='btn' onclick='createStation()'>Create & Start Observation</button>";
+      }
+
       const og = document.getElementById("ongoingCard");
-      if (!st) {
+      if (!running) {
         og.innerHTML = "<p>No active observation. Create one in Tab 2.</p>";
       } else {
         const now = new Date();
-        const preset = new Date(st.nextPreset);
+        const preset = new Date(running.nextPreset);
+        const timeOver = Date.now() >= preset.getTime();
         og.innerHTML =
-          "<div><strong>Station:</strong> " + st.name + " | <strong>Start:</strong> " + st.startDate + "</div>" +
+          "<div><strong>Station:</strong> " + running.name + " | <strong>Start:</strong> " + running.startDate + "</div>" +
           "<label>Time Interval (min)</label>" +
           "<select id='liveInterval' onchange='updateInterval()'>" +
-            "<option value='5' " + (st.interval === 5 ? "selected" : "") + ">5</option>" +
-            "<option value='10' " + (st.interval === 10 ? "selected" : "") + ">10</option>" +
-            "<option value='15' " + (st.interval === 15 ? "selected" : "") + ">15</option>" +
+            "<option value='5' " + (running.interval === 5 ? "selected" : "") + ">5</option>" +
+            "<option value='10' " + (running.interval === 10 ? "selected" : "") + ">10</option>" +
+            "<option value='15' " + (running.interval === 15 ? "selected" : "") + ">15</option>" +
           "</select>" +
           "<div class='row'><div><strong>Date Today:</strong> " + fmtDate(now) + "</div><div><strong>Next reading:</strong> <span class='next-time'>" + fmtHM(preset) + "</span></div></div>" +
+          (timeOver ? "" : "<div class='warn'>Submission locked until Next reading time (" + fmtHM(preset) + ") is over.</div>") +
           "<label>Gauge Reading</label><input id='gReading' placeholder='e.g. 2.45' />" +
           "<label>Reader</label><input id='gReader' placeholder='Observer name' />" +
           "<div class='row'>" +
             "<label><input type='checkbox' id='tideHW' onclick='document.getElementById(\"tideLW\").checked=false' /> HW</label>" +
             "<label><input type='checkbox' id='tideLW' onclick='document.getElementById(\"tideHW\").checked=false' /> LW</label>" +
           "</div>" +
-          "<button class='btn' onclick='submitReading()'>SUBMIT</button>" +
-          "<button class='btn btn-sec' onclick='simulateMiss()'>Simulate Missed Interval (Auto 00)</button>";
+          "<button class='btn' " + (timeOver ? "" : "disabled") + " onclick='submitReading()'>SUBMIT</button>" +
+          "<button class='btn btn-sec' onclick='simulateMiss()'>Simulate Missed Interval (Auto 00)</button>" +
+          "<button class='btn btn-danger' onclick='endObservation()'>END OBSERVATION</button>";
       }
 
       const el = document.getElementById("exportList");
       el.innerHTML = stations.length
-        ? stations.map(s => "<label><input type='checkbox' class='expChk' value='" + s.id + "' checked /> " + s.name + " (" + s.rows.length + " rows)</label>").join("")
+        ? stations.map(s => "<label><input type='checkbox' class='expChk' value='" + s.id + "' checked /> " + s.name + " (" + s.rows.length + " rows, " + s.status + ")</label>").join("")
         : "No files.";
     }
 
     function updateInterval() {
-      const st = stations.find(s => s.id === activeId);
+      const st = getActiveStation();
       if (!st) return;
       st.interval = Number(document.getElementById("liveInterval").value);
       save();
+      renderAll();
     }
 
     function exportSelected() {
@@ -228,14 +282,20 @@
           content = "<h2>" + s.name + "</h2><table border='1'><tr><th>Date</th><th>Time</th><th>Reading</th><th>Submit</th><th>Tide</th><th>Reader</th></tr>" +
             s.rows.map(r => "<tr><td>" + r.date + "</td><td>" + r.time + "</td><td>" + r.reading + "</td><td>" + r.submitTime + "</td><td>" + r.tide + "</td><td>" + r.reader + "</td></tr>").join("") + "</table>";
         }
-        const blob = new Blob([content], { type: mime });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = s.name.replace(/\s+/g, "_") + "." + ext;
-        a.click();
+        const fileName = s.name.replace(/\s+/g, "_") + "." + ext;
+        if (window.AndroidBridge && typeof window.AndroidBridge.saveExport === "function") {
+          window.AndroidBridge.saveExport(fileName, mime, content);
+        } else {
+          const blob = new Blob([content], { type: mime });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = fileName;
+          a.click();
+        }
       });
     }
 
+    setInterval(renderAll, 15000);
     renderAll();
   </script>
 </body>
