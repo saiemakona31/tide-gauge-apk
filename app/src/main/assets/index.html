@@ -68,13 +68,20 @@
 
   <script>
     const KEY = "tide_stations_v1";
-    let stations = JSON.parse(localStorage.getItem(KEY) || "[]");
+    let stations = [];
+    try {
+      stations = JSON.parse(localStorage.getItem(KEY) || "[]");
+    } catch (e) {
+      stations = [];
+    }
     let activeId = stations.length ? stations[stations.length - 1].id : null;
 
-    function save() { localStorage.setItem(KEY, JSON.stringify(stations)); }
+    function save() {
+      try { localStorage.setItem(KEY, JSON.stringify(stations)); } catch (e) {}
+    }
     function pad(n) { return String(n).padStart(2, "0"); }
-    function fmtDate(d) { return `${pad(d.getMonth()+1)}/${pad(d.getDate())}/${d.getFullYear()}`; }
-    function fmtHM(d) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+    function fmtDate(d) { return pad(d.getMonth() + 1) + "/" + pad(d.getDate()) + "/" + d.getFullYear(); }
+    function fmtHM(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
 
     function showTab(i) {
       document.querySelectorAll(".panel").forEach((p, idx) => p.classList.toggle("active", idx === i));
@@ -83,15 +90,20 @@
     }
 
     function createStation() {
-      const name = stName.value.trim();
-      const survey = stSurvey.value.trim();
-      const start = stStart.value || new Date().toISOString().slice(0,10);
-      if (!name || !survey) return alert("Station Name and Survey Area are required.");
+      const name = document.getElementById("stName").value.trim();
+      const survey = document.getElementById("stSurvey").value.trim();
+      const start = document.getElementById("stStart").value || new Date().toISOString().slice(0, 10);
+      if (!name || !survey) { alert("Station Name and Survey Area are required."); return; }
       const now = new Date();
       const st = {
-        id: Date.now(), name, latLon: stLatLon.value.trim(), admin: stAdmin.value.trim(),
-        survey, startDate: start, interval: Number(stInterval.value),
-        nextPreset: new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes()),
+        id: Date.now(),
+        name: name,
+        latLon: document.getElementById("stLatLon").value.trim(),
+        admin: document.getElementById("stAdmin").value.trim(),
+        survey: survey,
+        startDate: start,
+        interval: Number(document.getElementById("stInterval").value),
+        nextPreset: new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes()).toISOString(),
         rows: []
       };
       stations.push(st);
@@ -107,18 +119,22 @@
       const reader = document.getElementById("gReader").value.trim();
       const hw = document.getElementById("tideHW").checked;
       const lw = document.getElementById("tideLW").checked;
-      if (!reading || !reader || (!hw && !lw)) return alert("Enter Gauge Reading, Reader, and select HW or LW.");
+      if (!reading || !reader || (!hw && !lw)) {
+        alert("Enter Gauge Reading, Reader, and select HW or LW.");
+        return;
+      }
+      const preset = new Date(st.nextPreset);
       const now = new Date();
       st.rows.push({
-        date: fmtDate(st.nextPreset),
-        time: fmtHM(st.nextPreset),
-        reading,
+        date: fmtDate(preset),
+        time: fmtHM(preset),
+        reading: reading,
         submitTime: fmtHM(now),
         tide: hw ? "HW" : "LW",
-        reader
+        reader: reader
       });
       st.interval = Number(document.getElementById("liveInterval").value);
-      st.nextPreset = new Date(st.nextPreset.getTime() + st.interval * 60000);
+      st.nextPreset = new Date(preset.getTime() + st.interval * 60000).toISOString();
       save();
       renderAll();
     }
@@ -126,16 +142,17 @@
     function simulateMiss() {
       const st = stations.find(s => s.id === activeId);
       if (!st) return;
+      const preset = new Date(st.nextPreset);
       const now = new Date();
       st.rows.push({
-        date: fmtDate(st.nextPreset),
-        time: fmtHM(st.nextPreset),
+        date: fmtDate(preset),
+        time: fmtHM(preset),
         reading: "00",
         submitTime: fmtHM(now),
         tide: "-",
         reader: "AUTO"
       });
-      st.nextPreset = new Date(st.nextPreset.getTime() + st.interval * 60000);
+      st.nextPreset = new Date(preset.getTime() + st.interval * 60000).toISOString();
       save();
       renderAll();
     }
@@ -144,11 +161,12 @@
       const obs = document.getElementById("obsList");
       obs.innerHTML = stations.length ? stations.map(s => {
         const endDate = s.rows.length ? s.rows[s.rows.length - 1].date : s.startDate;
-        return `<div class="card"><strong>${s.name} (${s.startDate} - ${endDate})</strong>
-          <table><tr><th>Date</th><th>Time</th><th>Reading</th><th>Submit</th><th>Tide</th><th>Reader</th></tr>
-          ${s.rows.map(r => `<tr><td>${r.date}</td><td>${r.time}</td><td>${r.reading}</td><td>${r.submitTime}</td><td>${r.tide}</td><td>${r.reader}</td></tr>`).join("")}
-          </table></div>`;
-      }).join("") : '<div class="card">No observations yet.</div>';
+        const rowsHtml = s.rows.map(r =>
+          "<tr><td>" + r.date + "</td><td>" + r.time + "</td><td>" + r.reading + "</td><td>" + r.submitTime + "</td><td>" + r.tide + "</td><td>" + r.reader + "</td></tr>"
+        ).join("");
+        return "<div class='card'><strong>" + s.name + " (" + s.startDate + " - " + endDate + ")</strong>" +
+          "<table><tr><th>Date</th><th>Time</th><th>Reading</th><th>Submit</th><th>Tide</th><th>Reader</th></tr>" + rowsHtml + "</table></div>";
+      }).join("") : "<div class='card'>No observations yet. Tap <b>2. New Station</b> to start.</div>";
 
       const st = stations.find(s => s.id === activeId);
       const og = document.getElementById("ongoingCard");
@@ -156,28 +174,30 @@
         og.innerHTML = "<p>No active observation. Create one in Tab 2.</p>";
       } else {
         const now = new Date();
-        og.innerHTML = `
-          <div><strong>Station:</strong> ${st.name} | <strong>Start:</strong> ${st.startDate}</div>
-          <label>Time Interval (min)</label>
-          <select id="liveInterval" onchange="updateInterval()">
-            <option value="5" ${st.interval===5?"selected":""}>5</option>
-            <option value="10" ${st.interval===10?"selected":""}>10</option>
-            <option value="15" ${st.interval===15?"selected":""}>15</option>
-          </select>
-          <div class="row"><div><strong>Date Today:</strong> ${fmtDate(now)}</div><div><strong>Next reading:</strong> <span class="next-time">${fmtHM(st.nextPreset)}</span></div></div>
-          <label>Gauge Reading</label><input id="gReading" placeholder="e.g. 2.45" />
-          <label>Reader</label><input id="gReader" placeholder="Observer name" />
-          <div class="row">
-            <label><input type="checkbox" id="tideHW" onclick="tideLW.checked=false" /> HW</label>
-            <label><input type="checkbox" id="tideLW" onclick="tideHW.checked=false" /> LW</label>
-          </div>
-          <button class="btn" onclick="submitReading()">SUBMIT</button>
-          <button class="btn btn-sec" onclick="simulateMiss()">Simulate Missed Interval (Auto "00")</button>
-        `;
+        const preset = new Date(st.nextPreset);
+        og.innerHTML =
+          "<div><strong>Station:</strong> " + st.name + " | <strong>Start:</strong> " + st.startDate + "</div>" +
+          "<label>Time Interval (min)</label>" +
+          "<select id='liveInterval' onchange='updateInterval()'>" +
+            "<option value='5' " + (st.interval === 5 ? "selected" : "") + ">5</option>" +
+            "<option value='10' " + (st.interval === 10 ? "selected" : "") + ">10</option>" +
+            "<option value='15' " + (st.interval === 15 ? "selected" : "") + ">15</option>" +
+          "</select>" +
+          "<div class='row'><div><strong>Date Today:</strong> " + fmtDate(now) + "</div><div><strong>Next reading:</strong> <span class='next-time'>" + fmtHM(preset) + "</span></div></div>" +
+          "<label>Gauge Reading</label><input id='gReading' placeholder='e.g. 2.45' />" +
+          "<label>Reader</label><input id='gReader' placeholder='Observer name' />" +
+          "<div class='row'>" +
+            "<label><input type='checkbox' id='tideHW' onclick='document.getElementById(\"tideLW\").checked=false' /> HW</label>" +
+            "<label><input type='checkbox' id='tideLW' onclick='document.getElementById(\"tideHW\").checked=false' /> LW</label>" +
+          "</div>" +
+          "<button class='btn' onclick='submitReading()'>SUBMIT</button>" +
+          "<button class='btn btn-sec' onclick='simulateMiss()'>Simulate Missed Interval (Auto 00)</button>";
       }
 
       const el = document.getElementById("exportList");
-      el.innerHTML = stations.map(s => `<label><input type="checkbox" class="expChk" value="${s.id}" checked /> ${s.name} (${s.rows.length} rows)</label>`).join("") || "No files.";
+      el.innerHTML = stations.length
+        ? stations.map(s => "<label><input type='checkbox' class='expChk' value='" + s.id + "' checked /> " + s.name + " (" + s.rows.length + " rows)</label>").join("")
+        : "No files.";
     }
 
     function updateInterval() {
@@ -188,32 +208,30 @@
     }
 
     function exportSelected() {
-      const ids = [...document.querySelectorAll(".expChk:checked")].map(c => Number(c.value));
+      const ids = Array.from(document.querySelectorAll(".expChk:checked")).map(c => Number(c.value));
       const fmt = document.getElementById("exportFmt").value;
       const chosen = stations.filter(s => ids.includes(s.id));
-      if (!chosen.length) return alert("Select at least one file.");
+      if (!chosen.length) { alert("Select at least one file."); return; }
+      const NL = String.fromCharCode(10);
       chosen.forEach(s => {
         let content = "", mime = "text/plain", ext = "txt";
         if (fmt === "EXCEL") {
           ext = "csv"; mime = "text/csv";
-          content = "Date,Time,Submitted Reading,Submit Time,Tide,Reader
-" +
-            s.rows.map(r => `${r.date},${r.time},${r.reading},${r.submitTime},${r.tide},${r.reader}`).join("
-");
+          content = "Date,Time,Submitted Reading,Submit Time,Tide,Reader" + NL +
+            s.rows.map(r => r.date + "," + r.time + "," + r.reading + "," + r.submitTime + "," + r.tide + "," + r.reader).join(NL);
         } else if (fmt === "TEXT") {
           ext = "txt"; mime = "text/plain";
-          content = `Station: ${s.name}
-` + s.rows.map(r => `${r.date}  ${r.time}  ${r.reading}  ${r.submitTime}  ${r.tide}  ${r.reader}`).join("
-");
+          content = "Station: " + s.name + NL +
+            s.rows.map(r => r.date + "  " + r.time + "  " + r.reading + "  " + r.submitTime + "  " + r.tide + "  " + r.reader).join(NL);
         } else {
           ext = "html"; mime = "text/html";
-          content = `<h2>${s.name}</h2><table border="1"><tr><th>Date</th><th>Time</th><th>Reading</th><th>Submit</th><th>Tide</th><th>Reader</th></tr>` +
-            s.rows.map(r => `<tr><td>${r.date}</td><td>${r.time}</td><td>${r.reading}</td><td>${r.submitTime}</td><td>${r.tide}</td><td>${r.reader}</td></tr>`).join("") + "</table>";
+          content = "<h2>" + s.name + "</h2><table border='1'><tr><th>Date</th><th>Time</th><th>Reading</th><th>Submit</th><th>Tide</th><th>Reader</th></tr>" +
+            s.rows.map(r => "<tr><td>" + r.date + "</td><td>" + r.time + "</td><td>" + r.reading + "</td><td>" + r.submitTime + "</td><td>" + r.tide + "</td><td>" + r.reader + "</td></tr>").join("") + "</table>";
         }
         const blob = new Blob([content], { type: mime });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = `${s.name.replace(/\s+/g,"_")}.${ext}`;
+        a.download = s.name.replace(/\s+/g, "_") + "." + ext;
         a.click();
       });
     }

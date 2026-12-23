@@ -2,6 +2,7 @@ package com.hydro.tidegauge;
 
 import android.os.Bundle;
 import android.webkit.DownloadListener;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -18,10 +19,11 @@ public class MainActivity extends AppCompatActivity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(true);
         webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient());
         webView.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
-                Toast.makeText(MainActivity.this, "Export triggered. Use browser/file export for local storage.", Toast.LENGTH_LONG).show();
+                Toast.makeText(MainActivity.this, "Export triggered.", Toast.LENGTH_LONG).show();
             }
         });
         webView.loadUrl("file:///android_asset/index.html");
