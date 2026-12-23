@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Manual Tide Gauge Reading</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 0; background: #f3f6f9; color: #111827; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding-bottom: 36px; background: #f3f6f9; color: #111827; }
     header { background: #0f4c81; color: #fff; padding: 14px 16px; font-weight: 700; }
     .tabs { display: flex; background: #fff; border-bottom: 1px solid #d1d5db; overflow-x: auto; }
     .tabs button { flex: 1; padding: 12px 8px; border: 0; background: none; font-weight: 600; cursor: pointer; }
@@ -28,6 +28,7 @@
     table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
     th, td { border: 1px solid #cbd5e1; padding: 6px; text-align: left; }
     th { background: #e2e8f0; }
+    .footnote { position: fixed; bottom: 6px; right: 10px; font-size: 11px; color: #64748b; background: rgba(243,246,249,.9); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -40,22 +41,14 @@
   </div>
 
   <div id="tab0" class="panel active"><div id="obsList"></div></div>
-
-  <div id="tab1" class="panel">
-    <div class="card" id="newStationCard"></div>
-  </div>
-
-  <div id="tab2" class="panel">
-    <div class="card" id="ongoingCard">
-      <p>No active observation. Create one in Tab 2.</p>
-    </div>
-  </div>
+  <div id="tab1" class="panel"><div class="card" id="newStationCard"></div></div>
+  <div id="tab2" class="panel"><div class="card" id="ongoingCard"></div></div>
 
   <div id="tab3" class="panel">
     <div class="card">
       <h3>Export Saved Data Files</h3>
-      <label>Target Folder (Android Downloads)</label>
-      <input id="exportPath" value="/storage/emulated/0/Download" readonly />
+      <label>Target Folder Path (Editable)</label>
+      <input id="exportPath" value="Download" placeholder="e.g. Download/TideData" />
       <label>Format</label>
       <select id="exportFmt">
         <option value="EXCEL">EXCEL (.csv)</option>
@@ -67,25 +60,32 @@
     </div>
   </div>
 
+  <div class="footnote">Developed by Sleeping </div>
+
   <script>
     const KEY = "tide_stations_v1";
     let stations = [];
-    try {
-      stations = JSON.parse(localStorage.getItem(KEY) || "[]");
-    } catch (e) {
-      stations = [];
-    }
-    stations.forEach(s => { if (!s.status) s.status = "ongoing"; });
+    try { stations = JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { stations = []; }
+    stations.forEach(s => { if (!s.status) s.status = "ongoing"; if (s.beep === undefined) s.beep = true; });
 
-    function getActiveStation() {
-      return stations.find(s => s.status === "ongoing") || null;
-    }
-    function save() {
-      try { localStorage.setItem(KEY, JSON.stringify(stations)); } catch (e) {}
-    }
+    function getActiveStation() { return stations.find(s => s.status === "ongoing") || null; }
+    function save() { try { localStorage.setItem(KEY, JSON.stringify(stations)); } catch (e) {} }
     function pad(n) { return String(n).padStart(2, "0"); }
     function fmtDate(d) { return pad(d.getMonth() + 1) + "/" + pad(d.getDate()) + "/" + d.getFullYear(); }
     function fmtHM(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+
+    function syncAndroidServiceAndAlarm(st) {
+      if (!window.AndroidBridge) return;
+      if (!st) {
+        if (window.AndroidBridge.stopObservationService) window.AndroidBridge.stopObservationService();
+        return;
+      }
+      if (window.AndroidBridge.startObservationService) window.AndroidBridge.startObservationService(st.name);
+      const triggerAt = new Date(st.nextPreset).getTime() - 10000;
+      if (window.AndroidBridge.scheduleNextAlert) {
+        window.AndroidBridge.scheduleNextAlert(triggerAt, st.name, fmtHM(new Date(st.nextPreset)), !!st.beep);
+      }
+    }
 
     function showTab(i) {
       document.querySelectorAll(".panel").forEach((p, idx) => p.classList.toggle("active", idx === i));
@@ -102,8 +102,19 @@
       const name = document.getElementById("stName").value.trim();
       const survey = document.getElementById("stSurvey").value.trim();
       const start = document.getElementById("stStart").value || new Date().toISOString().slice(0, 10);
+      const firstTime = document.getElementById("stFirstTime").value;
       if (!name || !survey) { alert("Station Name and Survey Area are required."); return; }
-      const now = new Date();
+
+      let presetDate;
+      if (firstTime) {
+        const dp = start.split("-");
+        const tp = firstTime.split(":");
+        presetDate = new Date(Number(dp[0]), Number(dp[1]) - 1, Number(dp[2]), Number(tp[0]), Number(tp[1]), 0);
+      } else {
+        const now = new Date();
+        presetDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes(), 0);
+      }
+
       const st = {
         id: Date.now(),
         name: name,
@@ -111,19 +122,20 @@
         admin: document.getElementById("stAdmin").value.trim(),
         survey: survey,
         startDate: start,
+        firstTime: fmtHM(presetDate),
         interval: Number(document.getElementById("stInterval").value),
-        nextPreset: new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes()).toISOString(),
+        nextPreset: presetDate.toISOString(),
+        beep: true,
         status: "ongoing",
         rows: []
       };
       stations.push(st);
       save();
+      syncAndroidServiceAndAlarm(st);
       showTab(2);
     }
 
-    function isNextTimeOver(st) {
-      return Date.now() >= new Date(st.nextPreset).getTime();
-    }
+    function isNextTimeOver(st) { return Date.now() >= new Date(st.nextPreset).getTime(); }
 
     function submitReading() {
       const st = getActiveStation();
@@ -153,6 +165,7 @@
       st.interval = Number(document.getElementById("liveInterval").value);
       st.nextPreset = new Date(preset.getTime() + st.interval * 60000).toISOString();
       save();
+      syncAndroidServiceAndAlarm(st);
       renderAll();
     }
 
@@ -161,16 +174,10 @@
       if (!st) return;
       const preset = new Date(st.nextPreset);
       const now = new Date();
-      st.rows.push({
-        date: fmtDate(preset),
-        time: fmtHM(preset),
-        reading: "00",
-        submitTime: fmtHM(now),
-        tide: "-",
-        reader: "AUTO"
-      });
+      st.rows.push({ date: fmtDate(preset), time: fmtHM(preset), reading: "00", submitTime: fmtHM(now), tide: "-", reader: "AUTO" });
       st.nextPreset = new Date(preset.getTime() + st.interval * 60000).toISOString();
       save();
+      syncAndroidServiceAndAlarm(st);
       renderAll();
     }
 
@@ -181,8 +188,25 @@
       st.status = "completed";
       st.endedAt = new Date().toISOString();
       save();
+      syncAndroidServiceAndAlarm(null);
       renderAll();
       showTab(0);
+    }
+
+    function toggleBeep() {
+      const st = getActiveStation();
+      if (!st) return;
+      st.beep = document.getElementById("beepToggle").checked;
+      save();
+      syncAndroidServiceAndAlarm(st);
+    }
+
+    function updateInterval() {
+      const st = getActiveStation();
+      if (!st) return;
+      st.interval = Number(document.getElementById("liveInterval").value);
+      save();
+      renderAll();
     }
 
     function renderAll() {
@@ -207,13 +231,15 @@
           "<div class='warn'>Observation <b>" + running.name + "</b> is currently running. You must <b>End Observation</b> in Tab 3 before starting a new one.</div>" +
           "<button class='btn btn-sec' onclick='showTab(2)'>Go to On Going Observation</button>";
       } else {
+        const now = new Date();
         ns.innerHTML =
           "<h3>Start a New Observation</h3>" +
           "<label>Tidal Station Name *</label><input id='stName' placeholder='e.g. Rupsha Ghat' />" +
           "<label>Lat & Long (Optional)</label><input id='stLatLon' placeholder='22.81, 89.58' />" +
           "<label>Administrative Area (Optional)</label><input id='stAdmin' placeholder='Khulna' />" +
           "<label>Survey Area Info *</label><input id='stSurvey' placeholder='Rupsha River' />" +
-          "<label>Start Date *</label><input id='stStart' type='date' />" +
+          "<label>Start Date *</label><input id='stStart' type='date' value='" + now.toISOString().slice(0, 10) + "' />" +
+          "<label>First Reading Time *</label><input id='stFirstTime' type='time' value='" + fmtHM(now) + "' />" +
           "<label>Time Interval (min)</label>" +
           "<select id='stInterval'><option value='5'>5</option><option value='10'>10</option><option value='15' selected>15</option></select>" +
           "<button class='btn' onclick='createStation()'>Create & Start Observation</button>";
@@ -234,69 +260,221 @@
             "<option value='10' " + (running.interval === 10 ? "selected" : "") + ">10</option>" +
             "<option value='15' " + (running.interval === 15 ? "selected" : "") + ">15</option>" +
           "</select>" +
+          "<div class='row'><label><input type='checkbox' id='beepToggle' " + (running.beep ? "checked" : "") + " onchange='toggleBeep()' /> Beep sound alert (10s before Next reading)</label></div>" +
           "<div class='row'><div><strong>Date Today:</strong> " + fmtDate(now) + "</div><div><strong>Next reading:</strong> <span class='next-time'>" + fmtHM(preset) + "</span></div></div>" +
           (timeOver ? "" : "<div class='warn'>Submission locked until Next reading time (" + fmtHM(preset) + ") is over.</div>") +
-          "<label>Gauge Reading</label><input id='gReading' placeholder='e.g. 2.45' />" +
-          "<label>Reader</label><input id='gReader' placeholder='Observer name' />" +
-          "<div class='row'>" +
-            "<label><input type='checkbox' id='tideHW' onclick='document.getElementById(\"tideLW\").checked=false' /> HW</label>" +
-            "<label><input type='checkbox' id='tideLW' onclick='document.getElementById(\"tideHW\").checked=false' /> LW</label>" +
-          "</div>" +
-          "<button class='btn' " + (timeOver ? "" : "disabled") + " onclick='submitReading()'>SUBMIT</button>" +
-          "<button class='btn btn-sec' onclick='simulateMiss()'>Simulate Missed Interval (Auto 00)</button>" +
-          "<button class='btn btn-danger' onclick='endObservation()'>END OBSERVATION</button>";
-      }
+          "<label>Gauge Reading
 
-      const el = document.getElementById("exportList");
-      el.innerHTML = stations.length
-        ? stations.map(s => "<label><input type='checkbox' class='expChk' value='" + s.id + "' checked /> " + s.name + " (" + s.rows.length + " rows, " + s.status + ")</label>").join("")
-        : "No files.";
-    }
+git add app/src/main/AndroidManifest.xml \
+        app/src/main/java/com/hydro/tidegauge/ObservationService.java \
+        app/src/main/java/com/hydro/tidegauge/AlertReceiver.java \
+        app/src/main/java/com/hydro/tidegauge/MainActivity.java \
+        app/src/main/assets/index.html
+git commit -m "Add first reading time, editable path, footnote, background service, and 10s alert"
+git push
 
-    function updateInterval() {
-      const st = getActiveStation();
-      if (!st) return;
-      st.interval = Number(document.getElementById("liveInterval").value);
-      save();
-      renderAll();
-    }
+cat << 'EOF' > app/src/main/java/com/hydro/tidegauge/AlertReceiver.java
+package com.hydro.tidegauge;
 
-    function exportSelected() {
-      const ids = Array.from(document.querySelectorAll(".expChk:checked")).map(c => Number(c.value));
-      const fmt = document.getElementById("exportFmt").value;
-      const chosen = stations.filter(s => ids.includes(s.id));
-      if (!chosen.length) { alert("Select at least one file."); return; }
-      const NL = String.fromCharCode(10);
-      chosen.forEach(s => {
-        let content = "", mime = "text/plain", ext = "txt";
-        if (fmt === "EXCEL") {
-          ext = "csv"; mime = "text/csv";
-          content = "Date,Time,Submitted Reading,Submit Time,Tide,Reader" + NL +
-            s.rows.map(r => r.date + "," + r.time + "," + r.reading + "," + r.submitTime + "," + r.tide + "," + r.reader).join(NL);
-        } else if (fmt === "TEXT") {
-          ext = "txt"; mime = "text/plain";
-          content = "Station: " + s.name + NL +
-            s.rows.map(r => r.date + "  " + r.time + "  " + r.reading + "  " + r.submitTime + "  " + r.tide + "  " + r.reader).join(NL);
-        } else {
-          ext = "html"; mime = "text/html";
-          content = "<h2>" + s.name + "</h2><table border='1'><tr><th>Date</th><th>Time</th><th>Reading</th><th>Submit</th><th>Tide</th><th>Reader</th></tr>" +
-            s.rows.map(r => "<tr><td>" + r.date + "</td><td>" + r.time + "</td><td>" + r.reading + "</td><td>" + r.submitTime + "</td><td>" + r.tide + "</td><td>" + r.reader + "</td></tr>").join("") + "</table>";
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.Build;
+import androidx.core.app.NotificationCompat;
+
+public class AlertReceiver extends BroadcastReceiver {
+    public static final String ALERT_CHANNEL_ID = "tide_alert_channel";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        String station = intent.getStringExtra("station");
+        String timeStr = intent.getStringExtra("timeStr");
+        boolean beep = intent.getBooleanExtra("beep", true);
+
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(
+                    ALERT_CHANNEL_ID,
+                    "Tide Reading Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            ch.enableVibration(true);
+            nm.createNotificationChannel(ch);
         }
-        const fileName = s.name.replace(/\s+/g, "_") + "." + ext;
-        if (window.AndroidBridge && typeof window.AndroidBridge.saveExport === "function") {
-          window.AndroidBridge.saveExport(fileName, mime, content);
-        } else {
-          const blob = new Blob([content], { type: mime });
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(blob);
-          a.download = fileName;
-          a.click();
+
+        Intent openIntent = new Intent(context, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(
+                context, 0, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle("Upcoming Tide Reading in 10s")
+                .setContentText((station != null ? station : "Station") + " — Next reading: " + (timeStr != null ? timeStr : ""))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi);
+
+        if (nm != null) nm.notify(2002, builder.build());
+
+        if (beep) {
+            try {
+                ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
+                tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 600);
+            } catch (Exception ignored) {}
         }
-      });
+    }
+}
+
+cat << 'EOF' > app/src/main/java/com/hydro/tidegauge/MainActivity.java
+package com.hydro.tidegauge;
+
+import android.Manifest;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
+public class MainActivity extends AppCompatActivity {
+
+    public class AndroidBridge {
+        @JavascriptInterface
+        public void saveExport(String fileName, String mimeType, String content, String customPath) {
+            try {
+                String safeName = (fileName == null || fileName.trim().isEmpty())
+                        ? "tide_export.txt"
+                        : fileName.replaceAll("[^a-zA-Z0-9._-]", "_");
+                String relPath = (customPath == null || customPath.trim().isEmpty())
+                        ? Environment.DIRECTORY_DOWNLOADS
+                        : customPath.trim().replaceFirst("^/+", "").replaceFirst("^storage/emulated/0/+", "");
+                if (!relPath.endsWith("/")) relPath += "/";
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, relPath);
+
+                    Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) throw new Exception("MediaStore insert returned null");
+                    try (OutputStream os = resolver.openOutputStream(uri)) {
+                        os.write(content.getBytes(StandardCharsets.UTF_8));
+                    }
+                } else {
+                    File dir = new File(Environment.getExternalStorageDirectory(), relPath);
+                    if (!dir.exists()) dir.mkdirs();
+                    File out = new File(dir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(out)) {
+                        fos.write(content.getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+
+                final String savedTo = relPath + safeName;
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Saved to " + savedTo, Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                final String msg = e.getMessage();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Export failed: " + msg, Toast.LENGTH_LONG).show());
+            }
+        }
+
+        @JavascriptInterface
+        public void startObservationService(String station) {
+            Intent svc = new Intent(MainActivity.this, ObservationService.class);
+            svc.putExtra("station", station);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        }
+
+        @JavascriptInterface
+        public void stopObservationService() {
+            stopService(new Intent(MainActivity.this, ObservationService.class));
+            cancelAlert();
+        }
+
+        @JavascriptInterface
+        public void scheduleNextAlert(long triggerAtMillis, String station, String timeStr, boolean beep) {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent intent = new Intent(MainActivity.this, AlertReceiver.class);
+            intent.putExtra("station", station);
+            intent.putExtra("timeStr", timeStr);
+            intent.putExtra("beep", beep);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    MainActivity.this, 101, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            long now = System.currentTimeMillis();
+            if (triggerAtMillis > now) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi);
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi);
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public void cancelAlert() {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent intent = new Intent(MainActivity.this, AlertReceiver.class);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    MainActivity.this, 101, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            am.cancel(pi);
+        }
     }
 
-    setInterval(renderAll, 15000);
-    renderAll();
-  </script>
-</body>
-</html>
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+            }
+        }
+        WebView webView = new WebView(this);
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(true);
+        webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+        webView.loadUrl("file:///android_asset/index.html");
+        setContentView(webView);
+    }
+}
