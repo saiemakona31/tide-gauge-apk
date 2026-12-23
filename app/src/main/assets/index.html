@@ -405,9 +405,48 @@
 
     renderAll();
     syncAndroidServiceAndAlarm(getActiveStation());
+    function isUserEditing() {
+      const el = document.activeElement;
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (tag === "INPUT") {
+        const t = (el.type || "").toLowerCase();
+        return t !== "checkbox" && t !== "radio" && t !== "button" && t !== "submit";
+      }
+      return false;
+    }
+
     setInterval(function() {
-      checkAutoSubmitMissed();
-      renderAll();
+      const missed = checkAutoSubmitMissed();
+      if (!isUserEditing() || missed) {
+        renderAll();
+      } else {
+        // Still keep countdown & lock state fresh without disturbing focused inputs
+        const running = getActiveStation();
+        if (running && currentTab === 2) {
+          const now = new Date();
+          const preset = new Date(running.nextPreset);
+          const intervalMs = Math.max(1, Number(running.interval) || 15) * 60000;
+          const leftMs = (preset.getTime() + intervalMs) - now.getTime();
+          const timeOver = now.getTime() >= preset.getTime();
+          const timesEl = document.getElementById("ogTimes");
+          const warnEl = document.getElementById("ogLockWarn");
+          const btnEl = document.getElementById("submitBtn");
+          if (timesEl) {
+            timesEl.innerHTML =
+              "<div><strong>Date Today:</strong> " + fmtDate(now) + "</div>" +
+              "<div><strong>Next reading:</strong> <span class='next-time'>" + fmtHM(preset) + "</span></div>" +
+              "<div class='countdown'>Auto-OO in: " + fmtRemaining(leftMs) + "</div>";
+          }
+          if (warnEl) {
+            warnEl.innerHTML = timeOver
+              ? ""
+              : "<div class='warn'>Submission locked until Next reading time (" + fmtHM(preset) + ") is over.</div>";
+          }
+          if (btnEl) btnEl.disabled = !timeOver;
+        }
+      }
     }, 1000);
   </script>
 </body>
